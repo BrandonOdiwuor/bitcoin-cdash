@@ -25,13 +25,13 @@ if(NOT DEFINED CDASH_COVERAGE_SUBMIT)
 endif()
 
 set(_profile_ok FALSE)
-foreach(_p unit unit-nowallet unit-asan unit-ubsan unit-tsan unit-valgrind unit-gcc unit-coverage functional functional-asan functional-ubsan)
+foreach(_p unit unit-nowallet unit-asan unit-ubsan unit-tsan unit-valgrind unit-gcc unit-coverage functional functional-asan functional-ubsan functional-coverage)
   if(CDASH_PROFILE STREQUAL _p)
     set(_profile_ok TRUE)
   endif()
 endforeach()
 if(NOT _profile_ok)
-  message(FATAL_ERROR "CDASH_PROFILE must be unit, unit-nowallet, unit-asan, unit-ubsan, unit-tsan, unit-valgrind, unit-gcc, unit-coverage, functional, functional-asan, or functional-ubsan")
+  message(FATAL_ERROR "CDASH_PROFILE must be unit, unit-nowallet, unit-asan, unit-ubsan, unit-tsan, unit-valgrind, unit-gcc, unit-coverage, functional, functional-asan, functional-ubsan or functional-coverage")
 endif()
 
 if(NOT CDASH_MODEL STREQUAL "Experimental" AND NOT CDASH_MODEL STREQUAL "Nightly")
@@ -200,6 +200,8 @@ elseif(CDASH_PROFILE STREQUAL "functional-ubsan")
     "-DENABLE_IPC=ON"
     "-DBUILD_CLI=ON"
   )
+elseif(CDASH_PROFILE STREQUAL "functional-coverage")
+  functional_coverage_configure_options(_opts)
 endif()
 
 set(CTEST_CONFIGURE_COMMAND "${CMAKE_COMMAND} -S ${CTEST_SOURCE_DIRECTORY} -B ${CTEST_BINARY_DIRECTORY} -G Ninja")
@@ -284,6 +286,8 @@ elseif(CDASH_PROFILE STREQUAL "unit-valgrind")
   cdash_submit_part(MemCheck)
 elseif(CDASH_PROFILE STREQUAL "unit-coverage")
   run_unit_coverage()
+elseif(CDASH_PROFILE STREQUAL "functional-coverage")
+  run_functional_coverage()
 elseif(CDASH_PROFILE STREQUAL "functional" OR CDASH_PROFILE STREQUAL "functional-asan" OR CDASH_PROFILE STREQUAL "functional-ubsan")
   if(CDASH_PROFILE STREQUAL "functional-asan")
     set(ENV{ASAN_OPTIONS}
