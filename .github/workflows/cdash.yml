@@ -366,3 +366,51 @@ jobs:
             -DCDASH_MODEL=${{ github.event_name == 'schedule' && 'Nightly' || 'Experimental' }} \
             -DCDASH_SUBMIT=ON \
             -DCTEST_SUBMIT_URL="$CTEST_SUBMIT_URL"
+
+  fuzz-coverage:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: bitcoin/bitcoin
+          path: bitcoin
+          fetch-depth: 0
+
+        # Only fuzz_corpora/ (several GB), not the rest of qa-assets.
+      - name: Fetch fuzz corpora (sparse qa-assets)
+        run: |
+          git clone --depth=1 --filter=blob:none --sparse \
+            https://github.com/bitcoin-core/qa-assets.git qa-assets
+          git -C qa-assets sparse-checkout set fuzz_corpora
+          du -sh qa-assets/fuzz_corpora
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build clang llvm \
+            pkg-config python3 \
+            libevent-dev libboost-dev
+
+      - name: Set build name
+        id: buildname
+        run: |
+          OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+          ARCH=$(uname -m)
+          echo "name=${OS}-${ARCH}-clang-fuzz-coverage-ninja" >> "$GITHUB_OUTPUT"
+
+      - name: Run dashboard
+        run: |
+          BITCOIN_SOURCE_DIR="$PWD/bitcoin" \
+            ctest -S "$PWD/cmake/cdash.cmake" -V \
+            -DCDASH_PROFILE=fuzz-coverage \
+            -DCTEST_BUILD_NAME="${{ steps.buildname.outputs.name }}" \
+            -DCDASH_MODEL=${{ github.event_name == 'schedule' && 'Nightly' || 'Experimental' }} \
+            -DCDASH_SUBMIT=ON \
+            -DCTEST_SUBMIT_URL="$CTEST_SUBMIT_URL" \
+            -DCDASH_FUZZ_TARGETS=ALL \
+            -DCDASH_FUZZ_CORPUS_DIR="$PWD/qa-assets" \
+            -DCDASH_FUZZ_MAX_INPUTS=0 \
+            -DCDASH_FUZZ_TIMEOUT=600
