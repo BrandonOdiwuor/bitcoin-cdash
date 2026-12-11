@@ -1,4 +1,4 @@
-# Profiles: unit | unit-nowallet | unit-asan | unit-ubsan | unit-tsan | unit-valgrind | unit-gcc | unit-coverage | functional | functional-asan | functional-ubsan | functional-coverage | fuzz-coverage
+# Profiles: unit | unit-nowallet | unit-asan | unit-ubsan | unit-tsan | unit-valgrind | unit-gcc | unit-coverage | functional | functional-asan | functional-ubsan | functional-coverage | fuzz-coverage | cross-aarch64
 cmake_minimum_required(VERSION 3.25)
 
 if(NOT CTEST_SOURCE_DIRECTORY)
@@ -46,13 +46,13 @@ if(CDASH_INSTRUMENTATION)
 endif()
 
 set(_profile_ok FALSE)
-foreach(_p unit unit-nowallet unit-asan unit-ubsan unit-tsan unit-valgrind unit-gcc unit-coverage functional functional-asan functional-ubsan functional-coverage fuzz-coverage)
+foreach(_p unit unit-nowallet unit-asan unit-ubsan unit-tsan unit-valgrind unit-gcc unit-coverage functional functional-asan functional-ubsan functional-coverage fuzz-coverage cross-aarch64)
   if(CDASH_PROFILE STREQUAL _p)
     set(_profile_ok TRUE)
   endif()
 endforeach()
 if(NOT _profile_ok)
-  message(FATAL_ERROR "CDASH_PROFILE must be unit, unit-nowallet, unit-asan, unit-ubsan, unit-tsan, unit-valgrind, unit-gcc, unit-coverage, functional, functional-asan, functional-ubsan, functional-coverage or fuzz-coverage")
+  message(FATAL_ERROR "CDASH_PROFILE must be unit, unit-nowallet, unit-asan, unit-ubsan, unit-tsan, unit-valgrind, unit-gcc, unit-coverage, functional, functional-asan, functional-ubsan, functional-coverage fuzz-coverage or cross-aarch64")
 endif()
 
 if(NOT CDASH_MODEL STREQUAL "Experimental" AND NOT CDASH_MODEL STREQUAL "Nightly")
@@ -80,7 +80,7 @@ site_name(CTEST_SITE)
 if(NOT CTEST_BUILD_NAME)
   string(TOLOWER "${CMAKE_HOST_SYSTEM_NAME}" _os)
 
-  if(CDASH_PROFILE STREQUAL "unit-gcc")
+  if(CDASH_PROFILE MATCHES "^(unit-gcc|cross-)")
     set(_compiler "gcc")
   else()
     set(_compiler "clang")
@@ -225,6 +225,47 @@ elseif(CDASH_PROFILE STREQUAL "functional-coverage")
   functional_coverage_configure_options(_opts)
 elseif(CDASH_PROFILE STREQUAL "fuzz-coverage")
   fuzz_coverage_configure_options(_opts)
+elseif(CDASH_PROFILE STREQUAL "cross-aarch64")
+  if(NOT CDASH_CROSS_TOOLCHAIN)
+    set(CDASH_CROSS_TOOLCHAIN "${CTEST_SOURCE_DIRECTORY}/depends/aarch64-linux-gnu/toolchain.cmake")
+  endif()
+  if(NOT EXISTS "${CDASH_CROSS_TOOLCHAIN}")
+    message(FATAL_ERROR
+      "cross-aarch64: toolchain not found: ${CDASH_CROSS_TOOLCHAIN}\n"
+      "Run: make -C ${CTEST_SOURCE_DIRECTORY}/depends HOST=aarch64-linux-gnu NO_QT=1 -j${CDASH_JOBS}")
+  endif()
+
+  set(_cross_emu "")
+  find_program(_cross_emu_found NAMES qemu-aarch64-static qemu-aarch64)
+  if(_cross_emu_found)
+    set(_cross_emu "${_cross_emu_found}")
+  endif()
+  set(_cross_run_tests FALSE)
+  if(_cross_emu)
+    set(_cross_run_tests TRUE)
+  endif()
+
+  list(APPEND _opts
+    "\"-DCMAKE_TOOLCHAIN_FILE=${CDASH_CROSS_TOOLCHAIN}\""
+    "-DBUILD_GUI=OFF"
+    "-DBUILD_TESTS=ON"
+    "-DENABLE_WALLET=ON"
+  )
+  if(_cross_run_tests)
+    list(APPEND _opts "\"-DCMAKE_CROSSCOMPILING_EMULATOR=${_cross_emu}\"")
+    if(EXISTS "/usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1")
+      set(ENV{QEMU_LD_PREFIX} "/usr/aarch64-linux-gnu")
+    endif()
+  endif()
+
+  set(_cross_exclude "")
+  if(_cross_run_tests)
+    file(GLOB _binfmt "/proc/sys/fs/binfmt_misc/qemu-aarch64*")
+    if(NOT _binfmt)
+      message(WARNING "cross-aarch64: no qemu-aarch64 binfmt_misc handler; excluding system_tests")
+      set(_cross_exclude "^system_tests$")
+    endif()
+  endif()
 endif()
 
 set(CTEST_CONFIGURE_COMMAND "${CMAKE_COMMAND} -S ${CTEST_SOURCE_DIRECTORY} -B ${CTEST_BINARY_DIRECTORY} -G Ninja")
@@ -337,6 +378,18 @@ elseif(CDASH_PROFILE STREQUAL "functional" OR CDASH_PROFILE STREQUAL "functional
     RETURN_VALUE test_result
   )
   cdash_submit_part(Test)
+elseif(CDASH_PROFILE STREQUAL "cross-aarch64")
+  if(_cross_run_tests)
+    set(CTEST_TEST_TIMEOUT 600)
+    if(_cross_exclude)
+      ctest_test(PARALLEL_LEVEL ${CDASH_JOBS} EXCLUDE "${_cross_exclude}" RETURN_VALUE test_result)
+    else()
+      ctest_test(PARALLEL_LEVEL ${CDASH_JOBS} RETURN_VALUE test_result)
+    endif()
+    cdash_submit_part(Test)
+  else()
+    message(STATUS "cross-aarch64: no emulator, skipping tests")
+  endif()
 else()
   ctest_test(PARALLEL_LEVEL ${CDASH_JOBS} RETURN_VALUE test_result)
   cdash_submit_part(Test)

@@ -414,3 +414,57 @@ jobs:
             -DCDASH_FUZZ_CORPUS_DIR="$PWD/qa-assets" \
             -DCDASH_FUZZ_MAX_INPUTS=0 \
             -DCDASH_FUZZ_TIMEOUT=600
+  cross-aarch64:
+    name: cross-aarch64
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: bitcoin/bitcoin
+          path: bitcoin
+          fetch-depth: 0
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build g++ pkg-config python3 \
+            g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            qemu-user qemu-user-binfmt \
+            curl ca-certificates make automake autoconf libtool bison \
+            patch xz-utils bzip2
+          ls /proc/sys/fs/binfmt_misc/qemu-aarch64* || true
+
+      - name: Cache depends
+        uses: actions/cache@v4
+        with:
+          path: |
+            bitcoin/depends/built
+            bitcoin/depends/sources
+          key: depends-aarch64-linux-gnu-${{ runner.os }}-${{ hashFiles('bitcoin/depends/Makefile', 'bitcoin/depends/*.mk', 'bitcoin/depends/packages/**', 'bitcoin/depends/patches/**') }}
+          restore-keys: |
+            depends-aarch64-linux-gnu-${{ runner.os }}-
+
+      - name: Build depends (aarch64-linux-gnu)
+        run: |
+          make -C bitcoin/depends HOST=aarch64-linux-gnu NO_QT=1 -j"$(nproc)"
+          test -f bitcoin/depends/aarch64-linux-gnu/toolchain.cmake
+
+      - name: Set build name
+        id: buildname
+        run: |
+          OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+          echo "name=${OS}-aarch64-gcc-cross-ninja" >> "$GITHUB_OUTPUT"
+
+      - name: Run dashboard
+        run: |
+          BITCOIN_SOURCE_DIR="$PWD/bitcoin" \
+            ctest -S "$PWD/cmake/cdash.cmake" -V \
+            -DCDASH_PROFILE=cross-aarch64 \
+            -DCTEST_BUILD_NAME="${{ steps.buildname.outputs.name }}" \
+            -DCDASH_MODEL=${{ github.event_name == 'schedule' && 'Nightly' || 'Experimental' }} \
+            -DCDASH_SUBMIT=ON \
+            -DCDASH_CROSS_TIMEOUT=600 \
+            -DCTEST_SUBMIT_URL="$CTEST_SUBMIT_URL"
